@@ -1,0 +1,8 @@
+worker-threads: 2
+worker-fs-threads: 1
+worker-db-threads: 1
+logger-level: debug
+is-testing: true
+server-port: 8080
+dbconnection: postgresql://library_user:library_password@postgres:5432/library_db
+mongo-connection: mongodb://mongo:27017/library_mongo_db
