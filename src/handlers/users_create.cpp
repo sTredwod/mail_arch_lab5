@@ -9,6 +9,7 @@
 #include <userver/server/http/http_status.hpp>
 #include <userver/server/request/request_context.hpp>
 
+#include "../performance/simple_performance.hpp"
 #include "../storage/library_storage_component.hpp"
 
 namespace library {
@@ -63,6 +64,8 @@ std::string UsersCreateHandler::HandleRequestThrow(
           userver::server::http::HttpStatus::kConflict);
       return R"({"error":"user with this login already exists"})";
     }
+
+    performance::GetCache().InvalidatePrefix("users:");
 
     userver::formats::json::ValueBuilder response;
     response["id"] = created_user->id;

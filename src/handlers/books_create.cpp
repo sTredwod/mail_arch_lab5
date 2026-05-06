@@ -10,6 +10,7 @@
 #include <userver/server/request/request_context.hpp>
 
 #include "auth_utils.hpp"
+#include "../performance/simple_performance.hpp"
 #include "../storage/library_storage_component.hpp"
 
 namespace library {
@@ -67,6 +68,8 @@ std::string BooksCreateHandler::HandleRequestThrow(
           userver::server::http::HttpStatus::kConflict);
       return R"({"error":"book already exists"})";
     }
+
+    performance::GetCache().InvalidatePrefix("books:");
 
     userver::formats::json::ValueBuilder response;
     response["id"] = created_book->id;

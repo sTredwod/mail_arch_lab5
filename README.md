@@ -626,3 +626,181 @@ curl -G -i --data-urlencode "name_mask=Ily" http://localhost:8080/mongo/users
 ## Вывод
 
 В рамках лабораторной работы была спроектирована документная модель MongoDB для библиотечного сервиса варианта 15. В проект была добавлена вторая база данных без отказа от PostgreSQL, подготовлены тестовые данные, запросы и схема валидации.
+
+
+---
+
+# Домашнее задание 05: Кеширование и rate limiting
+
+## Что добавлено
+
+В рамках пятой лабораторной работы в проект добавлены:
+
+- кеширование ответов REST API;
+- инвалидация кеша при изменении данных;
+- rate limiting для endpoint-а поиска книг;
+- документация `performance_design.md`.
+
+## Кешируемые endpoint-ы
+
+Кеширование реализовано для:
+
+- `GET /users?login=...`
+- `GET /users?name_mask=...`
+- `GET /books?title=...`
+- `GET /books?author=...`
+
+Используется стратегия `Cache-Aside / Lazy Loading`.
+
+При первом запросе данные читаются из PostgreSQL и сохраняются в кеш. При повторном таком же запросе до истечения TTL ответ возвращается из кеша.
+
+В ответ добавляется заголовок:
+
+- `X-Cache: MISS` — данные получены из БД;
+- `X-Cache: HIT` — данные получены из кеша.
+
+## Инвалидация кеша
+
+Инвалидация выполняется при изменении данных:
+
+- после `POST /users` очищается кеш пользователей;
+- после `POST /books` очищается кеш книг;
+- после `POST /loans` очищается кеш книг;
+- после `PATCH /loans/{loan_id}/return` очищается кеш книг.
+
+## Rate limiting
+
+Rate limiting реализован для:
+
+- `GET /books`
+
+Алгоритм:
+
+- `Fixed Window Counter`
+
+Лимит:
+
+- 100 запросов в минуту.
+
+При превышении лимита сервис возвращает:
+
+- `429 Too Many Requests`
+
+Также возвращаются заголовки:
+
+- `X-RateLimit-Limit`
+- `X-RateLimit-Remaining`
+- `X-RateLimit-Reset`
+- `Retry-After`
+
+## Проверка кеширования
+
+Первый запрос должен вернуть `X-Cache: MISS`:
+
+`curl -i "http://localhost:8080/books?title=а"`
+
+Повторный такой же запрос должен вернуть `X-Cache: HIT`:
+
+`curl -i "http://localhost:8080/books?title=а"`
+
+Проверка кеша пользователей:
+
+`curl -i "http://localhost:8080/users?login=user1"`
+
+`curl -i "http://localhost:8080/users?login=user1"`
+
+## Проверка rate limiting
+
+`for i in $(seq 1 105); do curl -s -o /dev/null -w "$i -> %{http_code}\n" "http://localhost:8080/books?title=а"; done`
+
+После превышения лимита сервис должен начать возвращать:
+
+`429`
+
+## Файлы пятой лабораторной работы
+
+- `performance_design.md` — описание стратегии кеширования и rate limiting;
+- `src/performance/simple_performance.hpp` — реализация кеша и rate limiter;
+- `src/handlers/users_get.cpp` — кеширование поиска пользователей;
+- `src/handlers/books_get.cpp` — кеширование поиска книг и rate limiting;
+- `README.md` — описание реализованных оптимизаций.
+
+---
+
+## Подробная проверка кеширования и rate limiting
+
+Перед проверкой нужно запустить проект:
+
+    docker compose up --build -d
+    docker compose ps
+
+### Проверка кеширования для поиска книг
+
+Первый запрос должен вернуть X-Cache: MISS, потому что данных ещё нет в кеше:
+
+    curl -s -D - -o /tmp/books_1.json "http://localhost:8080/books?title=%D0%B0" | grep -Ei "HTTP/|X-Cache|X-RateLimit"
+    cat /tmp/books_1.json
+
+Повторный такой же запрос должен вернуть X-Cache: HIT, потому что ответ уже сохранён в кеше:
+
+    curl -s -D - -o /tmp/books_2.json "http://localhost:8080/books?title=%D0%B0" | grep -Ei "HTTP/|X-Cache|X-RateLimit"
+    cat /tmp/books_2.json
+
+Ожидаемый результат:
+
+    X-Cache: MISS
+    X-Cache: HIT
+
+Также для endpoint-а GET /books должны возвращаться заголовки rate limiting:
+
+    X-RateLimit-Limit
+    X-RateLimit-Remaining
+    X-RateLimit-Reset
+
+### Проверка кеширования для поиска пользователей
+
+Первый запрос должен вернуть X-Cache: MISS:
+
+    curl -s -D - -o /tmp/users_1.json "http://localhost:8080/users?name_mask=%D0%B0" | grep -Ei "HTTP/|X-Cache"
+    cat /tmp/users_1.json
+
+Повторный такой же запрос должен вернуть X-Cache: HIT:
+
+    curl -s -D - -o /tmp/users_2.json "http://localhost:8080/users?name_mask=%D0%B0" | grep -Ei "HTTP/|X-Cache"
+    cat /tmp/users_2.json
+
+Ожидаемый результат:
+
+    X-Cache: MISS
+    X-Cache: HIT
+
+### Проверка rate limiting
+
+Для endpoint-а GET /books установлен лимит 100 запросов в минуту. Для проверки можно выполнить 105 запросов подряд:
+
+    for i in $(seq 1 105); do curl -s -o /dev/null -w "$i -> %{http_code}\n" "http://localhost:8080/books?title=rate_test"; done
+
+В начале должны возвращаться ответы 200, а после превышения лимита — 429.
+
+Пример ожидаемого результата:
+
+    1 -> 200
+    2 -> 200
+    ...
+    100 -> 200
+    101 -> 429
+    102 -> 429
+
+После превышения лимита можно отдельно посмотреть заголовки ответа:
+
+    curl -i "http://localhost:8080/books?title=rate_test"
+
+Ожидаемые заголовки:
+
+    HTTP/1.1 429 Too Many Requests
+    X-RateLimit-Limit: 100
+    X-RateLimit-Remaining: 0
+    X-RateLimit-Reset: ...
+    Retry-After: 60
+
+Если при проверке сразу возвращается 429, значит лимит уже был израсходован в текущем минутном окне. Нужно подождать около минуты и повторить запрос.

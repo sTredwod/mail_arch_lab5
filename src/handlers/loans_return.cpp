@@ -8,6 +8,7 @@
 #include <userver/server/request/request_context.hpp>
 
 #include "auth_utils.hpp"
+#include "../performance/simple_performance.hpp"
 #include "../storage/library_storage_component.hpp"
 
 namespace library {
@@ -72,6 +73,8 @@ std::string LoansReturnHandler::HandleRequestThrow(
           userver::server::http::HttpStatus::kConflict);
       return R"({"error":"unable to return loan"})";
     }
+
+    performance::GetCache().InvalidatePrefix("books:");
 
     request.GetHttpResponse().SetStatus(
         userver::server::http::HttpStatus::kOk);

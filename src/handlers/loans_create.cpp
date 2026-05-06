@@ -10,6 +10,7 @@
 #include <userver/server/request/request_context.hpp>
 
 #include "auth_utils.hpp"
+#include "../performance/simple_performance.hpp"
 #include "../storage/library_storage_component.hpp"
 
 namespace library {
@@ -94,6 +95,8 @@ std::string LoansCreateHandler::HandleRequestThrow(
           userver::server::http::HttpStatus::kConflict);
       return R"({"error":"book is unavailable"})";
     }
+
+    performance::GetCache().InvalidatePrefix("books:");
 
     request.GetHttpResponse().SetStatus(
         userver::server::http::HttpStatus::kCreated);
